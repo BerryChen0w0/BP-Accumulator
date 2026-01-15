@@ -1,0 +1,23 @@
+package kzg
+
+import (
+	"math/big"
+
+	curve "github.com/consensys/gnark-crypto/ecc/bn254"
+	fr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
+)
+
+func CommitToPolynomial(poly []*fr.Element, g1powers []*curve.G1Affine) *curve.G1Affine {
+	if len(poly) > len(g1powers) {
+		panic("polynomial degree exceeds available G1 powers")
+	}
+
+	commitment := new(curve.G1Affine).Set(&curve.G1Affine{})
+	temp := new(curve.G1Affine)
+	for i, coeff := range poly {
+		coeff_bigint := coeff.BigInt(new(big.Int))
+		temp.ScalarMultiplication(g1powers[i], coeff_bigint)
+		commitment.Add(commitment, temp)
+	}
+	return commitment
+}
