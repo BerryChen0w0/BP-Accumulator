@@ -38,16 +38,25 @@ func TestMemProveAndVerify(t *testing.T) {
 	elements := []string{"alice", "bob", "charlie", "david"}
 	acc.Commit(elements)
 
+	// Test single element proofs
 	for _, elem := range elements {
 		t.Run("Member_"+elem, func(t *testing.T) {
-			proof := acc.MemProve(elem)
-			expectedElem := StringToFrElement(elem)
+			proof := acc.MemProve([]string{elem})
 
-			if !proof.Element.Equal(expectedElem) {
+			if len(proof.Elements) != 1 {
+				t.Errorf("Proof should contain 1 element, got %d", len(proof.Elements))
+			}
+
+			if len(proof.Witnesses) != 1 {
+				t.Errorf("Proof should contain 1 witness, got %d", len(proof.Witnesses))
+			}
+
+			expectedElem := StringToFrElement(elem)
+			if !proof.Elements[0].Equal(expectedElem) {
 				t.Errorf("Proof element should be %s", elem)
 			}
 
-			if proof.Witness == nil {
+			if proof.Witnesses[0] == nil {
 				t.Error("Witness should not be nil")
 			}
 
@@ -57,13 +66,44 @@ func TestMemProveAndVerify(t *testing.T) {
 		})
 	}
 
-	t.Run("Non_member", func(t *testing.T) {
-		nonMember := "eve"
-		proof := acc.MemProve(nonMember)
+	// Test batch proof for multiple elements
+	t.Run("Batch_members", func(t *testing.T) {
+		batchElements := []string{"alice", "bob", "charlie"}
+		proof := acc.MemProve(batchElements)
 
-		if acc.VerifyMemProof(proof) {
-			t.Errorf("Membership proof for non-member %s should be invalid", nonMember)
+		if len(proof.Elements) != len(batchElements) {
+			t.Errorf("Proof should contain %d elements, got %d", len(batchElements), len(proof.Elements))
 		}
+
+		if len(proof.Witnesses) != len(batchElements) {
+			t.Errorf("Proof should contain %d witnesses, got %d", len(batchElements), len(proof.Witnesses))
+		}
+
+		if !acc.VerifyMemProof(proof) {
+			t.Error("Batch membership proof should be valid")
+		}
+	})
+
+	// Test that MemProve panics for non-member
+	t.Run("Non_member_panics", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Error("MemProve should panic for non-member")
+			}
+		}()
+		nonMember := "eve"
+		acc.MemProve([]string{nonMember})
+	})
+
+	// Test that MemProve panics for mixed batch with non-member
+	t.Run("Mixed_batch_panics", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Error("MemProve should panic for batch with non-member")
+			}
+		}()
+		mixedElements := []string{"alice", "eve"}
+		acc.MemProve(mixedElements)
 	})
 }
 
@@ -72,46 +112,79 @@ func TestNonMemProveAndVerify(t *testing.T) {
 	elements := []string{"alice", "bob", "charlie"}
 	acc.Commit(elements)
 
+	// Test single non-member proofs
 	nonMembers := []string{"david", "eve", "frank"}
 	for _, elem := range nonMembers {
 		t.Run("NonMember_"+elem, func(t *testing.T) {
-			proof := acc.NonMemProve(elem)
-			expectedElem := StringToFrElement(elem)
+			proof := acc.NonMemProve([]string{elem})
 
-			if !proof.Element.Equal(expectedElem) {
+			if len(proof.Elements) != 1 {
+				t.Errorf("Proof should contain 1 element, got %d", len(proof.Elements))
+			}
+
+			if len(proof.Alphas) != 1 {
+				t.Errorf("Proof should contain 1 alpha, got %d", len(proof.Alphas))
+			}
+
+			if len(proof.G1Betas) != 1 {
+				t.Errorf("Proof should contain 1 beta, got %d", len(proof.G1Betas))
+			}
+
+			expectedElem := StringToFrElement(elem)
+			if !proof.Elements[0].Equal(expectedElem) {
 				t.Errorf("Proof element should be %s", elem)
 			}
 
-			if proof.Alpha == nil {
+			if proof.Alphas[0] == nil {
 				t.Error("Alpha should not be nil")
 			}
 
-			if proof.G1Beta == nil {
+			if proof.G1Betas[0] == nil {
 				t.Error("G1Beta should not be nil")
 			}
 
-			result := acc.VerifyNonMemProof(proof)
-			if !result {
-				t.Logf("Non-membership proof verification failed for %s", elem)
-				t.Logf("Alpha: %s", proof.Alpha.String())
-				t.Logf("Element: %s", proof.Element.String())
+			if !acc.VerifyNonMemProof(proof) {
+				t.Errorf("Non-membership proof for %s should be valid", elem)
 			}
 		})
 	}
 
+	// Test batch non-member proof
+	t.Run("Batch_non_members", func(t *testing.T) {
+		batchNonMembers := []string{"david", "eve"}
+		proof := acc.NonMemProve(batchNonMembers)
+
+		if len(proof.Elements) != len(batchNonMembers) {
+			t.Errorf("Proof should contain %d elements, got %d", len(batchNonMembers), len(proof.Elements))
+		}
+
+		if !acc.VerifyNonMemProof(proof) {
+			t.Error("Batch non-membership proof should be valid")
+		}
+	})
+
+	// Test that NonMemProve panics for members
 	for _, elem := range elements {
-		t.Run("Member_"+elem, func(t *testing.T) {
-			proof := acc.NonMemProve(elem)
-
-			if !proof.Alpha.IsZero() {
-				t.Logf("Alpha for member %s is %s (should be 0)", elem, proof.Alpha.String())
-			}
-
-			if acc.VerifyNonMemProof(proof) {
-				t.Errorf("Non-membership proof for member %s should be invalid", elem)
-			}
+		t.Run("Member_"+elem+"_panics", func(t *testing.T) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Errorf("NonMemProve should panic for member %s", elem)
+				}
+			}()
+			acc.NonMemProve([]string{elem})
 		})
 	}
+
+	// Test that NonMemProve panics for mixed batch with member
+	t.Run("Mixed_batch_panics", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Error("NonMemProve should panic for batch with member")
+			}
+		}()
+		mixedElements := []string{"david", "alice"}
+		acc.NonMemProve(mixedElements)
+	})
 }
 
 func TestSingleElement(t *testing.T) {
@@ -119,16 +192,14 @@ func TestSingleElement(t *testing.T) {
 	elements := []string{"alice"}
 	acc.Commit(elements)
 
-	proof := acc.MemProve("alice")
+	proof := acc.MemProve([]string{"alice"})
 	if !acc.VerifyMemProof(proof) {
 		t.Error("Membership proof for single element failed")
 	}
 
-	nonMemProof := acc.NonMemProve("bob")
-	result := acc.VerifyNonMemProof(nonMemProof)
-	t.Logf("Non-membership proof verification result: %v", result)
-	if !result {
-		t.Log("Note: Non-membership proof verification is still under investigation")
+	nonMemProof := acc.NonMemProve([]string{"bob"})
+	if !acc.VerifyNonMemProof(nonMemProof) {
+		t.Error("Non-membership proof for single element accumulator should be valid")
 	}
 }
 
@@ -138,14 +209,14 @@ func TestProofConsistency(t *testing.T) {
 	acc.Commit(elements)
 
 	elem := "a"
-	proof1 := acc.MemProve(elem)
-	proof2 := acc.MemProve(elem)
+	proof1 := acc.MemProve([]string{elem})
+	proof2 := acc.MemProve([]string{elem})
 
-	if !proof1.Element.Equal(proof2.Element) {
+	if !proof1.Elements[0].Equal(proof2.Elements[0]) {
 		t.Error("Multiple proofs for same element should have same element")
 	}
 
-	if !proof1.Witness.Equal(proof2.Witness) {
+	if !proof1.Witnesses[0].Equal(proof2.Witnesses[0]) {
 		t.Error("Multiple proofs for same element should have same witness")
 	}
 
@@ -186,18 +257,31 @@ func TestMultipleElements(t *testing.T) {
 
 	// Test membership proofs for all elements
 	for _, elem := range elements {
-		proof := acc.MemProve(elem)
+		proof := acc.MemProve([]string{elem})
 		if !acc.VerifyMemProof(proof) {
 			t.Errorf("Membership proof failed for %s", elem)
 		}
 	}
 
-	// Test non-member
-	nonMember := "z"
-	proof := acc.MemProve(nonMember)
-	if acc.VerifyMemProof(proof) {
-		t.Error("Non-member should not have valid membership proof")
-	}
+	// Test batch proof for multiple elements
+	t.Run("Batch_proof", func(t *testing.T) {
+		batchElements := []string{"a", "b", "c", "d", "e"}
+		proof := acc.MemProve(batchElements)
+		if !acc.VerifyMemProof(proof) {
+			t.Error("Batch membership proof failed")
+		}
+	})
+
+	// Test that non-member causes panic
+	t.Run("Non_member_panics", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Error("MemProve should panic for non-member")
+			}
+		}()
+		nonMember := "z"
+		acc.MemProve([]string{nonMember})
+	})
 }
 
 func TestEmptyCommit(t *testing.T) {
@@ -214,4 +298,73 @@ func TestEmptyCommit(t *testing.T) {
 
 	t.Logf("Digest changed: %v", !acc.Digest.Equal(initialDigest))
 	t.Logf("Polynomial length: %d", len(acc.Polynomial))
+}
+
+func TestBatchProofs(t *testing.T) {
+	acc := NewAccumulator(20)
+	elements := []string{"alice", "bob", "charlie", "david", "eve", "frank"}
+	acc.Commit(elements)
+
+	t.Run("Batch_membership_proof", func(t *testing.T) {
+		// Test proving membership for multiple elements at once
+		batch := []string{"alice", "charlie", "eve"}
+		proof := acc.MemProve(batch)
+
+		if len(proof.Elements) != len(batch) {
+			t.Errorf("Expected %d elements in proof, got %d", len(batch), len(proof.Elements))
+		}
+
+		if len(proof.Witnesses) != len(batch) {
+			t.Errorf("Expected %d witnesses in proof, got %d", len(batch), len(proof.Witnesses))
+		}
+
+		if !acc.VerifyMemProof(proof) {
+			t.Error("Batch membership proof verification failed")
+		}
+	})
+
+	t.Run("Batch_non_membership_proof", func(t *testing.T) {
+		// Test proving non-membership for multiple elements at once
+		batch := []string{"george", "helen", "iris"}
+		proof := acc.NonMemProve(batch)
+
+		if len(proof.Elements) != len(batch) {
+			t.Errorf("Expected %d elements in proof, got %d", len(batch), len(proof.Elements))
+		}
+
+		if len(proof.Alphas) != len(batch) {
+			t.Errorf("Expected %d alphas in proof, got %d", len(batch), len(proof.Alphas))
+		}
+
+		if len(proof.G1Betas) != len(batch) {
+			t.Errorf("Expected %d betas in proof, got %d", len(batch), len(proof.G1Betas))
+		}
+
+		if !acc.VerifyNonMemProof(proof) {
+			t.Error("Batch non-membership proof verification should be valid")
+		}
+	})
+
+	t.Run("All_elements_membership", func(t *testing.T) {
+		// Test proving membership for all committed elements
+		proof := acc.MemProve(elements)
+
+		if !acc.VerifyMemProof(proof) {
+			t.Error("Proof for all elements should be valid")
+		}
+	})
+
+	t.Run("Empty_batch", func(t *testing.T) {
+		// Test empty batch
+		emptyProof := acc.MemProve([]string{})
+
+		if len(emptyProof.Elements) != 0 {
+			t.Error("Empty batch should produce empty proof")
+		}
+
+		// Empty proof should be valid (vacuous truth)
+		if !acc.VerifyMemProof(emptyProof) {
+			t.Error("Empty batch proof should be valid")
+		}
+	})
 }

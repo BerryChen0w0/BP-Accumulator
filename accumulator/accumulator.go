@@ -23,14 +23,14 @@ type Accumulator struct {
 }
 
 type MemProof struct {
-	Element *fr.Element
-	Witness *curve.G1Affine
+	Elements  []*fr.Element
+	Witnesses []*curve.G1Affine
 }
 
 type NonMemProof struct {
-	Element *fr.Element
-	Alpha   *fr.Element     // alpha
-	G1Beta  *curve.G1Affine // [beta(tau)]_1
+	Elements []*fr.Element
+	Alphas   []*fr.Element     // alpha
+	G1Betas  []*curve.G1Affine // [beta(tau)]_1
 }
 
 func NewParams(maxsize int) *PublicParams {
