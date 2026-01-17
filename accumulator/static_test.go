@@ -1,9 +1,12 @@
 package accumulator
 
 import (
+	"fmt"
 	"testing"
 
+	"github.com/berrychen0w0/bp-accumulator/polynomial"
 	curve "github.com/consensys/gnark-crypto/ecc/bn254"
+	fr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 )
 
 func TestCommit(t *testing.T) {
@@ -367,4 +370,187 @@ func TestBatchProofs(t *testing.T) {
 			t.Error("Empty batch proof should be valid")
 		}
 	})
+}
+
+func TestNonMemProofWithNewImplementation(t *testing.T) {
+	// 测试新的 NonMemProve 实现（使用 MultiplyByScalar 和 DivideByLinearPolyWithRemainder）
+	acc := NewAccumulator(10)
+	elements := []string{"alice", "bob", "charlie"}
+	acc.Commit(elements)
+
+	t.Run("Single_nonmember_new_impl", func(t *testing.T) {
+		nonMember := "david"
+		proof := acc.NonMemProve([]string{nonMember})
+
+		// 检查证明结构
+		if len(proof.Elements) != 1 {
+			t.Errorf("Expected 1 element, got %d", len(proof.Elements))
+		}
+		if len(proof.Alphas) != 1 {
+			t.Errorf("Expected 1 alpha, got %d", len(proof.Alphas))
+		}
+		if len(proof.G1Betas) != 1 {
+			t.Errorf("Expected 1 beta, got %d", len(proof.G1Betas))
+		}
+
+		// Alpha 应该是 1/r，其中 r = P(y)
+		// 验证 alpha 不为零（因为是非成员）
+		if proof.Alphas[0].IsZero() {
+			t.Error("Alpha should not be zero for non-member")
+		}
+
+		// 验证证明
+		if !acc.VerifyNonMemProof(proof) {
+			t.Error("Non-membership proof should be valid with new implementation")
+		}
+	})
+
+	t.Run("Batch_nonmember_new_impl", func(t *testing.T) {
+		nonMembers := []string{"david", "eve", "frank"}
+		proof := acc.NonMemProve(nonMembers)
+
+		if len(proof.Elements) != len(nonMembers) {
+			t.Errorf("Expected %d elements, got %d", len(nonMembers), len(proof.Elements))
+		}
+
+		// 所有 alpha 都应该非零
+		for i, alpha := range proof.Alphas {
+			if alpha.IsZero() {
+				t.Errorf("Alpha[%d] should not be zero for non-member", i)
+			}
+		}
+
+		// 验证批量证明
+		if !acc.VerifyNonMemProof(proof) {
+			t.Error("Batch non-membership proof should be valid with new implementation")
+		}
+	})
+
+	t.Run("Verify_alpha_computation", func(t *testing.T) {
+		// 验证 alpha 的计算是否正确
+		// alpha 应该等于 1/P(y)，其中 y 是非成员元素
+		nonMember := "test_element"
+		elem := StringToFrElement(nonMember)
+
+		// 手动计算 P(y)
+		polyValue := polynomial.EvaluatePolynomial(acc.Polynomial, elem)
+
+		// 生成证明
+		proof := acc.NonMemProve([]string{nonMember})
+
+		// alpha 应该是 1/polyValue
+		expectedAlpha := new(fr.Element).Inverse(polyValue)
+
+		if !proof.Alphas[0].Equal(expectedAlpha) {
+			t.Errorf("Alpha computation incorrect: got %s, expected %s",
+				proof.Alphas[0].String(), expectedAlpha.String())
+		}
+	})
+
+	t.Run("Multiple_sequential_proofs", func(t *testing.T) {
+		// 测试连续生成多个证明
+		nonMembers := []string{"x1", "x2", "x3", "x4", "x5"}
+
+		for _, nm := range nonMembers {
+			proof := acc.NonMemProve([]string{nm})
+
+			if !acc.VerifyNonMemProof(proof) {
+				t.Errorf("Non-membership proof for %s failed", nm)
+			}
+		}
+	})
+
+	t.Run("Large_batch_nonmember", func(t *testing.T) {
+		// 测试大批量非成员证明
+		largeNonMembers := make([]string, 20)
+		for i := 0; i < 20; i++ {
+			largeNonMembers[i] = fmt.Sprintf("nonmember_%d", i)
+		}
+
+		proof := acc.NonMemProve(largeNonMembers)
+
+		if len(proof.Elements) != 20 {
+			t.Errorf("Expected 20 elements in proof, got %d", len(proof.Elements))
+		}
+
+		if !acc.VerifyNonMemProof(proof) {
+			t.Error("Large batch non-membership proof should be valid")
+		}
+	})
+}
+
+func TestNonMemProofConsistency(t *testing.T) {
+	// 测试证明的一致性：相同的输入应该产生相同的证明
+	acc := NewAccumulator(10)
+	acc.Commit([]string{"a", "b", "c"})
+
+	nonMember := "z"
+
+	// 生成两次证明
+	proof1 := acc.NonMemProve([]string{nonMember})
+	proof2 := acc.NonMemProve([]string{nonMember})
+
+	// 检查元素相同
+	if !proof1.Elements[0].Equal(proof2.Elements[0]) {
+		t.Error("Elements should be identical")
+	}
+
+	// 检查 alpha 相同
+	if !proof1.Alphas[0].Equal(proof2.Alphas[0]) {
+		t.Error("Alphas should be identical")
+	}
+
+	// 检查 beta 相同
+	if !proof1.G1Betas[0].Equal(proof2.G1Betas[0]) {
+		t.Error("G1Betas should be identical")
+	}
+
+	// 两个证明都应该有效
+	if !acc.VerifyNonMemProof(proof1) {
+		t.Error("Proof1 should be valid")
+	}
+	if !acc.VerifyNonMemProof(proof2) {
+		t.Error("Proof2 should be valid")
+	}
+}
+
+func TestDifferentAccumulatorSizes(t *testing.T) {
+	// 测试不同大小的累加器
+	sizes := []int{5, 10, 50, 100}
+
+	for _, size := range sizes {
+		t.Run(fmt.Sprintf("Size_%d", size), func(t *testing.T) {
+			acc := NewAccumulator(size)
+
+			// Commit a few elements (less than max size)
+			numElements := min(size/2, 10)
+			elements := make([]string, numElements)
+			for i := 0; i < numElements; i++ {
+				elements[i] = fmt.Sprintf("elem_%d", i)
+			}
+			acc.Commit(elements)
+
+			// Test membership proof
+			if numElements > 0 {
+				memProof := acc.MemProve([]string{elements[0]})
+				if !acc.VerifyMemProof(memProof) {
+					t.Errorf("Membership proof failed for size %d", size)
+				}
+			}
+
+			// Test non-membership proof
+			nonMemProof := acc.NonMemProve([]string{"nonmember"})
+			if !acc.VerifyNonMemProof(nonMemProof) {
+				t.Errorf("Non-membership proof failed for size %d", size)
+			}
+		})
+	}
+}
+
+// 辅助函数
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

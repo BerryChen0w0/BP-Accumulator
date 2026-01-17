@@ -21,6 +21,14 @@ func EvaluatePolynomial(poly []*fr.Element, x *fr.Element) *fr.Element {
 	return result
 }
 
+func MultiPointEvaluation(poly []*fr.Element, points []*fr.Element) []*fr.Element {
+	results := make([]*fr.Element, len(points))
+	for i, point := range points {
+		results[i] = EvaluatePolynomial(poly, point)
+	}
+	return results
+}
+
 func NegatePolynomial(poly []*fr.Element) []*fr.Element {
 	result := make([]*fr.Element, len(poly))
 	for i := range poly {
@@ -67,12 +75,12 @@ func SubtractPolynomials(a, b []*fr.Element) []*fr.Element {
 	return result
 }
 
-func MultiPointEvaluation(poly []*fr.Element, points []*fr.Element) []*fr.Element {
-	results := make([]*fr.Element, len(points))
-	for i, point := range points {
-		results[i] = EvaluatePolynomial(poly, point)
+func MultiplyByScalar(poly []*fr.Element, scalar *fr.Element) []*fr.Element {
+	result := make([]*fr.Element, len(poly))
+	for i := range poly {
+		result[i] = new(fr.Element).Mul(poly[i], scalar)
 	}
-	return results
+	return result
 }
 
 func MultiplyPolynomials(a, b []*fr.Element) []*fr.Element {
@@ -185,7 +193,7 @@ func DivideByLinearFactor(poly []*fr.Element, root *fr.Element) []*fr.Element {
 	return quotient
 }
 
-func DivideByLinearFactorWithRemainder(poly []*fr.Element, point *fr.Element) (quotient []*fr.Element, remainder *fr.Element) {
+func DivideByLinearPolyWithRemainder(poly []*fr.Element, point *fr.Element) (quotient []*fr.Element, remainder *fr.Element) {
 	if len(poly) == 0 {
 		panic("cannot divide zero polynomial")
 	}

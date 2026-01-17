@@ -53,11 +53,10 @@ func (acc *Accumulator) NonMemProve(elements_str []string) *NonMemProof {
 		}
 		elem := StringToFrElement(x)
 		// P(X) = Q(X)(X - y) + r, where r = P(y) ≠ 0 for non-members
-		quotientPoly, remainder := polynomial.DivideByLinearFactorWithRemainder(acc.Polynomial, elem)
-		// Compute alpha = r and beta = g1^{-Q(s)}
-		// Verification: e(Acc, g2) · e(beta, g2^{s-y}) · e(-g1^alpha, g2) = 1
-		alpha := remainder
-		betaCommitment := kzg.CommitToPolynomial(polynomial.NegatePolynomial(quotientPoly), acc.Params.G1Powers)
+		quotientPoly, remainder := polynomial.DivideByLinearPolyWithRemainder(acc.Polynomial, elem)
+		// Compute alpha = r^{-1} and betaCommitment = g1^{-Q(s)/r} (Bezout coefficients)
+		alpha := new(fr.Element).Inverse(remainder)
+		betaCommitment := kzg.CommitToPolynomial(polynomial.MultiplyByScalar(quotientPoly, new(fr.Element).Neg(alpha)), acc.Params.G1Powers)
 
 		elements[i] = elem
 		alphas[i] = alpha
@@ -100,16 +99,11 @@ func (acc *Accumulator) VerifyNonMemProof(proof *NonMemProof) bool {
 		return false
 	}
 	for i := range proof.Elements {
-		// If alpha (remainder) is zero, element is a member, not a non-member
-		if proof.Alphas[i].IsZero() {
-			return false
-		}
-		// Verify: e(Acc, g2) · e(beta, g2^{s-y}) · e(-g1^alpha, g2) = 1
-		// This checks: P(s) = Q(s)(s-y) + alpha
+		// Verify: e(Acc^alpha, g2) · e(betaCommitment, g2^{s-y}) · e(g1^{-1}, g2) = 1
 		result, err := curve.PairingCheck([]curve.G1Affine{
-			*acc.Digest,       // g1^{P(s)}
-			*proof.G1Betas[i], // g1^{-Q(s)}
-			*new(curve.G1Affine).Neg(new(curve.G1Affine).ScalarMultiplication(acc.Params.G1Gen, proof.Alphas[i].BigInt(new(big.Int)))), // -g1^alpha
+			*new(curve.G1Affine).ScalarMultiplication(acc.Digest, proof.Alphas[i].BigInt(new(big.Int))), // Acc^alpha
+			*proof.G1Betas[i],                          // g1^{-Q(s)/r} (betaCommitment)
+			*new(curve.G1Affine).Neg(acc.Params.G1Gen), // g1^{-1}
 		}, []curve.G2Affine{
 			*acc.Params.G2Gen, // g2
 			*new(curve.G2Affine).Sub( // g2^{s-y}

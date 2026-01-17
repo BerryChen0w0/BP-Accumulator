@@ -516,7 +516,7 @@ func TestDivideByLinearFactor(t *testing.T) {
 	t.Logf("Remainder when dividing by non-root: %s", remainder.String())
 }
 
-func TestDivideByLinearFactorWithRemainder(t *testing.T) {
+func TestDivideByLinearPolyWithRemainder(t *testing.T) {
 	// 测试 1: (x^2 - 1) / (x - 1) = (x + 1), 余数 0
 	// x^2 - 1 = (x - 1)(x + 1)
 	poly1 := []*fr.Element{
@@ -526,7 +526,7 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	}
 	root1 := new(fr.Element).SetUint64(1)
 
-	quotient1, remainder1 := DivideByLinearFactorWithRemainder(poly1, root1)
+	quotient1, remainder1 := DivideByLinearPolyWithRemainder(poly1, root1)
 
 	// 商应该是 1 + x
 	expectedQuotient1 := []*fr.Element{
@@ -537,7 +537,7 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	if !polynomialsEqual(quotient1, expectedQuotient1) {
 		printPolynomial(t, "Quotient", quotient1)
 		printPolynomial(t, "Expected", expectedQuotient1)
-		t.Errorf("DivideByLinearFactorWithRemainder quotient incorrect")
+		t.Errorf("DivideByLinearPolyWithRemainder quotient incorrect")
 	}
 
 	// 余数应该是 0（因为 1 是根）
@@ -549,7 +549,7 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	poly2 := makePolynomial(1, 1, 1) // 1 + x + x^2
 	point2 := new(fr.Element).SetUint64(2)
 
-	quotient2, remainder2 := DivideByLinearFactorWithRemainder(poly2, point2)
+	quotient2, remainder2 := DivideByLinearPolyWithRemainder(poly2, point2)
 
 	// 验证余数定理：余数应该等于 p(2)
 	expectedRemainder2 := EvaluatePolynomial(poly2, point2)
@@ -589,7 +589,7 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	}
 	root3 := new(fr.Element).SetUint64(3)
 
-	quotient3, remainder3 := DivideByLinearFactorWithRemainder(poly3, root3)
+	quotient3, remainder3 := DivideByLinearPolyWithRemainder(poly3, root3)
 
 	// 余数应该是 0
 	if !remainder3.IsZero() {
@@ -606,14 +606,14 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	if !polynomialsEqual(quotient3, expectedQuotient3) {
 		printPolynomial(t, "Quotient", quotient3)
 		printPolynomial(t, "Expected", expectedQuotient3)
-		t.Errorf("DivideByLinearFactorWithRemainder quotient incorrect")
+		t.Errorf("DivideByLinearPolyWithRemainder quotient incorrect")
 	}
 
 	// 测试 4: 常数多项式除法
 	poly4 := []*fr.Element{new(fr.Element).SetUint64(5)} // 常数 5
 	point4 := new(fr.Element).SetUint64(7)
 
-	quotient4, remainder4 := DivideByLinearFactorWithRemainder(poly4, point4)
+	quotient4, remainder4 := DivideByLinearPolyWithRemainder(poly4, point4)
 
 	// 商应该是空多项式（长度为 0）
 	if len(quotient4) != 0 {
@@ -630,7 +630,7 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 	poly5 := makePolynomial(3, 7, 2, 5) // 3 + 7x + 2x^2 + 5x^3
 	point5 := new(fr.Element).SetUint64(13)
 
-	quotient5, remainder5 := DivideByLinearFactorWithRemainder(poly5, point5)
+	quotient5, remainder5 := DivideByLinearPolyWithRemainder(poly5, point5)
 
 	// 余数应该等于 p(13)
 	expectedRemainder5 := EvaluatePolynomial(poly5, point5)
@@ -657,4 +657,232 @@ func TestDivideByLinearFactorWithRemainder(t *testing.T) {
 		printPolynomial(t, "Reconstructed", reconstructed5)
 		t.Errorf("Full reconstruction failed")
 	}
+}
+
+func TestMultiplyByScalar(t *testing.T) {
+	// 测试 1: 多项式乘以标量
+	// (1 + 2x + 3x^2) * 5 = 5 + 10x + 15x^2
+	poly1 := makePolynomial(1, 2, 3)
+	scalar1 := new(fr.Element).SetUint64(5)
+	result1 := MultiplyByScalar(poly1, scalar1)
+
+	expected1 := makePolynomial(5, 10, 15)
+	if !polynomialsEqual(result1, expected1) {
+		printPolynomial(t, "Result", result1)
+		printPolynomial(t, "Expected", expected1)
+		t.Errorf("MultiplyByScalar failed for basic case")
+	}
+
+	// 测试 2: 乘以 0 应该得到零多项式
+	scalar0 := new(fr.Element).SetUint64(0)
+	result2 := MultiplyByScalar(poly1, scalar0)
+
+	allZero := true
+	for _, coeff := range result2 {
+		if !coeff.IsZero() {
+			allZero = false
+			break
+		}
+	}
+	if !allZero {
+		t.Errorf("MultiplyByScalar by 0 should give zero polynomial")
+	}
+
+	// 测试 3: 乘以 1 应该得到原多项式
+	scalar1Val := new(fr.Element).SetOne()
+	result3 := MultiplyByScalar(poly1, scalar1Val)
+
+	if !polynomialsEqual(result3, poly1) {
+		printPolynomial(t, "Result", result3)
+		printPolynomial(t, "Original", poly1)
+		t.Errorf("MultiplyByScalar by 1 should give original polynomial")
+	}
+
+	// 测试 4: 乘以负数
+	scalarNeg := new(fr.Element).Neg(new(fr.Element).SetOne())
+	result4 := MultiplyByScalar(poly1, scalarNeg)
+
+	expectedNeg := NegatePolynomial(poly1)
+	if !polynomialsEqual(result4, expectedNeg) {
+		printPolynomial(t, "Result", result4)
+		printPolynomial(t, "Expected (negated)", expectedNeg)
+		t.Errorf("MultiplyByScalar by -1 should negate polynomial")
+	}
+
+	// 测试 5: 空多项式
+	emptyPoly := []*fr.Element{}
+	result5 := MultiplyByScalar(emptyPoly, scalar1)
+	if len(result5) != 0 {
+		t.Errorf("MultiplyByScalar on empty polynomial should return empty")
+	}
+
+	// 测试 6: 验证求值的一致性
+	// scalar * p(x) 在某点的值应该等于 scalar * (p 在该点的值)
+	poly6 := makePolynomial(3, 7, 2)
+	scalar6 := new(fr.Element).SetUint64(13)
+	scaledPoly6 := MultiplyByScalar(poly6, scalar6)
+
+	testPoint := new(fr.Element).SetUint64(11)
+
+	// 方法 1: 先缩放再求值
+	result6a := EvaluatePolynomial(scaledPoly6, testPoint)
+
+	// 方法 2: 先求值再缩放
+	evalPoly6 := EvaluatePolynomial(poly6, testPoint)
+	result6b := new(fr.Element).Mul(evalPoly6, scalar6)
+
+	if !result6a.Equal(result6b) {
+		t.Errorf("MultiplyByScalar evaluation consistency failed: %s != %s",
+			result6a.String(), result6b.String())
+	}
+}
+
+func TestMultiplyByScalarWithDivision(t *testing.T) {
+	// 综合测试：使用 MultiplyByScalar 和 DivideByLinearPolyWithRemainder
+	// 这模拟了 NonMemProve 中的使用场景
+
+	// 创建多项式 P(x) = (x-1)(x-2)(x-3) = x^3 - 6x^2 + 11x - 6
+	roots := []*fr.Element{
+		new(fr.Element).SetUint64(1),
+		new(fr.Element).SetUint64(2),
+		new(fr.Element).SetUint64(3),
+	}
+	poly := ComputePolynomialFromRoots(roots)
+
+	// 测试非根点 y = 5
+	point := new(fr.Element).SetUint64(5)
+
+	// P(x) = Q(x)(x - 5) + r
+	quotient, remainder := DivideByLinearPolyWithRemainder(poly, point)
+
+	// 计算 alpha = 1/r
+	alpha := new(fr.Element).Inverse(remainder)
+
+	// 计算 -Q(x)/r = MultiplyByScalar(Q, -alpha)
+	negAlpha := new(fr.Element).Neg(alpha)
+	scaledQuotient := MultiplyByScalar(quotient, negAlpha)
+
+	// 验证：在任意点求值，检查关系
+	// P(x) = Q(x)(x - 5) + r
+	// => P(x) = r * [(-Q(x)/r)(5-x) + 1]
+	testPoint := new(fr.Element).SetUint64(7)
+
+	evalP := EvaluatePolynomial(poly, testPoint)
+	evalQ := EvaluatePolynomial(quotient, testPoint)
+
+	// 方法 1: 直接从等式计算
+	temp1 := new(fr.Element).Sub(testPoint, point) // (x - 5)
+	temp2 := new(fr.Element).Mul(evalQ, temp1)     // Q(x)(x - 5)
+	temp3 := new(fr.Element).Add(temp2, remainder) // Q(x)(x - 5) + r
+	expected := temp3                              // 应该等于 P(x)
+
+	if !evalP.Equal(expected) {
+		t.Errorf("Division remainder theorem failed: P(x) != Q(x)(x-5) + r")
+	}
+
+	// 方法 2: 使用 scaledQuotient
+	evalScaled := EvaluatePolynomial(scaledQuotient, testPoint)
+	// scaledQuotient = -Q(x)/r
+	// 所以 r * scaledQuotient = -Q(x)
+	temp4 := new(fr.Element).Mul(evalScaled, remainder)
+	temp5 := new(fr.Element).Neg(temp4) // Q(x)
+
+	if !temp5.Equal(evalQ) {
+		t.Errorf("Scaled quotient evaluation inconsistent: %s != %s",
+			temp5.String(), evalQ.String())
+	}
+}
+
+func TestPolynomialEdgeCases(t *testing.T) {
+	// 测试各种边界情况
+
+	t.Run("Zero polynomial operations", func(t *testing.T) {
+		zero := []*fr.Element{new(fr.Element).SetUint64(0)}
+		nonZero := makePolynomial(1, 2, 3)
+
+		// 零多项式加法
+		sum := AddPolynomials(zero, nonZero)
+		if !polynomialsEqual(sum, nonZero) {
+			t.Error("Adding zero polynomial should not change result")
+		}
+
+		// 零多项式乘法
+		product := MultiplyPolynomials(zero, nonZero)
+		if len(product) == 0 || !product[0].IsZero() {
+			t.Error("Multiplying by zero polynomial should give zero")
+		}
+	})
+
+	t.Run("Constant polynomial division", func(t *testing.T) {
+		// 测试常数多项式的特殊情况
+		constant := []*fr.Element{new(fr.Element).SetUint64(7)}
+		point := new(fr.Element).SetUint64(3)
+
+		quotient, remainder := DivideByLinearPolyWithRemainder(constant, point)
+
+		// 商应该是空的（或者零长度）
+		if len(quotient) != 0 {
+			t.Errorf("Constant polynomial division quotient should be empty, got length %d", len(quotient))
+		}
+
+		// 余数应该等于常数值
+		expectedRemainder := new(fr.Element).SetUint64(7)
+		if !remainder.Equal(expectedRemainder) {
+			t.Error("Remainder of constant polynomial division incorrect")
+		}
+	})
+
+	t.Run("Large degree polynomial", func(t *testing.T) {
+		// 测试较高次数的多项式
+		degree := 10
+		poly := make([]*fr.Element, degree+1)
+		for i := 0; i <= degree; i++ {
+			poly[i] = new(fr.Element).SetUint64(uint64(i + 1))
+		}
+
+		point := new(fr.Element).SetUint64(5)
+		quotient, remainder := DivideByLinearPolyWithRemainder(poly, point)
+
+		// 验证余数定理
+		expectedRemainder := EvaluatePolynomial(poly, point)
+		if !remainder.Equal(expectedRemainder) {
+			t.Error("Remainder theorem failed for large degree polynomial")
+		}
+
+		// 验证商的次数（多项式 degree 10 有 11 个系数，商应该有 10 个系数）
+		expectedQuotientLength := degree // degree 个系数，次数是 degree-1
+		if len(quotient) != expectedQuotientLength {
+			t.Errorf("Quotient length should be %d, got %d", expectedQuotientLength, len(quotient))
+		}
+	})
+
+	t.Run("Multiple roots polynomial", func(t *testing.T) {
+		// 测试有重根的多项式 (x-1)^2 = x^2 - 2x + 1
+		root := new(fr.Element).SetUint64(1)
+		poly := []*fr.Element{
+			new(fr.Element).SetOne(),                          // 1
+			new(fr.Element).Neg(new(fr.Element).SetUint64(2)), // -2
+			new(fr.Element).SetOne(),                          // 1
+		}
+
+		// 第一次除法
+		quotient1, remainder1 := DivideByLinearPolyWithRemainder(poly, root)
+		if !remainder1.IsZero() {
+			t.Error("First division should have zero remainder (root)")
+		}
+
+		// 第二次除法（商还应该能被 (x-1) 整除）
+		quotient2, remainder2 := DivideByLinearPolyWithRemainder(quotient1, root)
+		if !remainder2.IsZero() {
+			t.Error("Second division should have zero remainder (double root)")
+		}
+
+		// 最终商应该是常数 1
+		if len(quotient2) != 0 || len(quotient2) > 1 {
+			t.Logf("Final quotient length: %d", len(quotient2))
+			if len(quotient2) > 0 {
+				printPolynomial(t, "Final quotient", quotient2)
+			}
+		}
+	})
 }
