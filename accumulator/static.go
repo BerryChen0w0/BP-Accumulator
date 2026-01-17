@@ -1,6 +1,7 @@
 package accumulator
 
 import (
+	"fmt"
 	"math/big"
 
 	"github.com/berrychen0w0/bp-accumulator/kzg"
@@ -22,12 +23,12 @@ func (acc *Accumulator) Commit(elements []string) {
 	acc.Digest = kzg.CommitToPolynomial(acc.Polynomial, acc.Params.G1Powers)
 }
 
-func (acc *Accumulator) MemProve(elements_str []string) *MemProof {
+func (acc *Accumulator) MemProve(elements_str []string) (*MemProof, error) {
 	elements := make([]*fr.Element, len(elements_str))
 	witnesses := make([]*curve.G1Affine, len(elements_str))
 	for i, x := range elements_str {
 		if !acc.Elements[x] {
-			panic("element not in accumulator")
+			return nil, fmt.Errorf("element %s not in accumulator", x)
 		}
 		elem := StringToFrElement(x)
 		// 计算 witness 多项式
@@ -40,16 +41,16 @@ func (acc *Accumulator) MemProve(elements_str []string) *MemProof {
 	return &MemProof{
 		Elements:  elements,
 		Witnesses: witnesses,
-	}
+	}, nil
 }
 
-func (acc *Accumulator) NonMemProve(elements_str []string) *NonMemProof {
+func (acc *Accumulator) NonMemProve(elements_str []string) (*NonMemProof, error) {
 	elements := make([]*fr.Element, len(elements_str))
 	alphas := make([]*fr.Element, len(elements_str))
 	g1betas := make([]*curve.G1Affine, len(elements_str))
 	for i, x := range elements_str {
 		if acc.Elements[x] {
-			panic("element is in accumulator")
+			return nil, fmt.Errorf("element %s is in accumulator", x)
 		}
 		elem := StringToFrElement(x)
 		// P(X) = Q(X)(X - y) + r, where r = P(y) ≠ 0 for non-members
@@ -66,7 +67,7 @@ func (acc *Accumulator) NonMemProve(elements_str []string) *NonMemProof {
 		Elements: elements,
 		Alphas:   alphas,
 		G1Betas:  g1betas,
-	}
+	}, nil
 }
 
 func (acc *Accumulator) VerifyMemProof(proof *MemProof) bool {

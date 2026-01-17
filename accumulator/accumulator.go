@@ -33,7 +33,7 @@ type NonMemProof struct {
 	G1Betas  []*curve.G1Affine // [beta(tau)]_1
 }
 
-func NewParams(maxsize int) *PublicParams {
+func NewParams(maxsize int) (*fr.Element, *PublicParams) {
 	// Initialize the generators
 	_, _, g1, g2 := curve.Generators()
 	// Generate powers of tau
@@ -49,7 +49,7 @@ func NewParams(maxsize int) *PublicParams {
 		g2powers[i] = new(curve.G2Affine).ScalarMultiplication(g2powers[i-1], tau)
 	}
 
-	return &PublicParams{
+	return new(fr.Element).SetBigInt(tau), &PublicParams{
 		MaxSize:  maxsize,
 		G1Gen:    &g1,
 		G2Gen:    &g2,
@@ -58,13 +58,22 @@ func NewParams(maxsize int) *PublicParams {
 	}
 }
 
-func NewAccumulator(maxsize int) *Accumulator {
-	pp := NewParams(maxsize)
-	return &Accumulator{
+func NewAccumulator(maxsize int) (*fr.Element, *Accumulator) {
+	tau, pp := NewParams(maxsize)
+	return tau, &Accumulator{
 		Params:     pp,
 		Digest:     new(curve.G1Affine).Set(pp.G1Gen),
 		Elements:   make(map[string]bool),
 		Polynomial: make([]*fr.Element, 0, maxsize+1),
+	}
+}
+
+func NewAccumulatorWithParams(pp *PublicParams) *Accumulator {
+	return &Accumulator{
+		Params:     pp,
+		Digest:     new(curve.G1Affine).Set(pp.G1Gen),
+		Elements:   make(map[string]bool),
+		Polynomial: make([]*fr.Element, 0, pp.MaxSize+1),
 	}
 }
 
