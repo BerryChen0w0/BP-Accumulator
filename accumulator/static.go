@@ -23,6 +23,17 @@ func (acc *Accumulator) Commit(elements []string) {
 	acc.Digest = kzg.CommitToPolynomial(acc.Polynomial, acc.Params.G1Powers)
 }
 
+// Note: This function is only for testing purposes to allow committing with a known tau
+func (acc *Accumulator) CommitWithTau(elements []string, tau *fr.Element) {
+	elements_fr := make([]*fr.Element, len(elements))
+	for i, e := range elements {
+		elements_fr[i] = StringToFrElement(e)
+		acc.Elements[e] = true
+	}
+	acc.Polynomial = polynomial.ComputePolynomialFromRoots(elements_fr)
+	acc.Digest = kzg.CommitToPolynomialWithTau(acc.Polynomial, tau, acc.Params.G1Gen)
+}
+
 func (acc *Accumulator) MemProve(elements_str []string) (*MemProof, error) {
 	elements := make([]*fr.Element, len(elements_str))
 	witnesses := make([]*curve.G1Affine, len(elements_str))

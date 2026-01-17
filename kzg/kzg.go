@@ -21,3 +21,24 @@ func CommitToPolynomial(poly []*fr.Element, g1powers []*curve.G1Affine) *curve.G
 	}
 	return commitment
 }
+
+// Note: This function is only for testing purposes to allow committing with a known tau
+func CommitToPolynomialWithTau(poly []*fr.Element, tau *fr.Element, g1gen *curve.G1Affine) *curve.G1Affine {
+	commitment := new(curve.G1Affine).Set(&curve.G1Affine{})
+	temp := new(curve.G1Affine)
+	tau_power := new(fr.Element).SetOne()
+	coeff_bigint := new(big.Int)
+
+	for i, coeff := range poly {
+		coeff_bigint = coeff.BigInt(coeff_bigint)
+		temp.ScalarMultiplication(g1gen, coeff_bigint)
+		// Multiply by tau^i
+		if i > 0 {
+			tau_power.Mul(tau_power, tau)
+		}
+		tau_power_bigint := tau_power.BigInt(new(big.Int))
+		temp.ScalarMultiplication(temp, tau_power_bigint)
+		commitment.Add(commitment, temp)
+	}
+	return commitment
+}
