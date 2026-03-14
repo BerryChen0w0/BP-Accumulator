@@ -37,3 +37,8 @@ vendor/
 # Temporary files
 tmp/
 temp/
+
+# Reference papers (pdf)
+/references/*.pdf
+# TODO file
+TODO.md

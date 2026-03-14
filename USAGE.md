@@ -1,250 +1,211 @@
-# Using BP-Accumulator as a Go Module
+# Usage
+
+This document describes the current public API of the repository. For the mathematical definitions and proof formulas, see [BP_ACCUMULATOR_ALGORITHMS.md](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/BP_ACCUMULATOR_ALGORITHMS.md).
 
 ## Installation
-
-### Method 1: Use from GitHub (Recommended after publishing)
-
-Once you push this repository to GitHub, other projects can import it directly:
 
 ```bash
 go get github.com/berrychen0w0/bp-accumulator
 ```
 
-Then in your Go code:
+## Creating Parameters and Accumulators
+
+The default constructors do not expose the trusted-setup secret.
 
 ```go
-import "github.com/berrychen0w0/bp-accumulator/accumulator"
+pp := accumulator.NewParams(128)
+acc := accumulator.NewAccumulatorWithParams(pp)
 ```
 
-### Method 2: Use locally (for development/testing)
-
-If you want to use this module in another local project before publishing:
-
-1. In your other project's `go.mod`, add a replace directive:
-   ```go
-   replace github.com/berrychen0w0/bp-accumulator => /path/to/BP-Accumulator
-   ```
-
-2. Or use the command:
-   ```bash
-   go mod edit -replace github.com/berrychen0w0/bp-accumulator=/path/to/BP-Accumulator
-   ```
-
-3. Then run:
-   ```bash
-   go mod tidy
-   ```
-
-## Publishing to GitHub
-
-To make your module available for others to use:
-
-1. **Push to GitHub** (if not already done):
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: BP-Accumulator implementation"
-   git branch -M main
-   git remote add origin https://github.com/berrychen0w0/bp-accumulator.git
-   git push -u origin main
-   ```
-
-2. **Tag a version** (optional but recommended):
-   ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
-
-3. **Users can then install**:
-   ```bash
-   go get github.com/berrychen0w0/bp-accumulator@v0.1.0
-   ```
-
-## Usage Example
-
-Create a new project:
-
-```bash
-mkdir my-accumulator-project
-cd my-accumulator-project
-go mod init my-project
-```
-
-Create `main.go`:
+You can also create an accumulator directly:
 
 ```go
-package main
+acc := accumulator.NewAccumulator(128)
+```
 
-import (
-    "fmt"
-    "github.com/berrychen0w0/bp-accumulator/accumulator"
-)
+If you need the trapdoor only for testing or benchmarking, use the explicit test-only constructors:
 
-func main() {
-    // Create accumulator
-    acc := accumulator.NewAccumulator(100)
-    
-    // Commit elements
-    acc.Commit([]string{"user1", "user2", "user3"})
-    
-    // Generate membership proof
-    proof := acc.MemProve([]string{"user1"})
-    
-    // Verify
-    if acc.VerifyMemProof(proof) {
-        fmt.Println("User1 is in the accumulator!")
-    }
+```go
+tau, acc := accumulator.NewAccumulatorWithTrapdoor(128)
+acc.CommitWithTau([]string{"alice", "bob"}, tau)
+```
+
+## Committing a Set
+
+```go
+acc.Commit([]string{"alice", "bob", "charlie"})
+```
+
+Notes:
+
+- `Commit` treats the input as a set and removes duplicates.
+- Input strings are first mapped into field elements before building the accumulator polynomial.
+
+## Membership Proofs
+
+Single-element membership proof:
+
+```go
+proof, err := acc.MemProve("alice")
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyMemProof(proof)
+```
+
+Batch membership proof:
+
+```go
+proof, err := acc.MemProveForMultipleElements([]string{"alice", "charlie"})
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyMemProof(proof)
+```
+
+## Non-Membership Proofs
+
+Single-element non-membership proof:
+
+```go
+proof, err := acc.NonMemProve("david")
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyNonMemProof(proof)
+```
+
+Batch non-membership proof:
+
+```go
+proof, err := acc.NonMemProveForMultipleElements([]string{"david", "eve"})
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyNonMemProof(proof)
+```
+
+## Dynamic Updates
+
+### Mutating the Accumulator Directly
+
+```go
+_ = acc.Add("david")
+_ = acc.Delete("alice")
+_ = acc.AddBatch([]string{"eve", "frank"})
+_ = acc.DeleteBatch([]string{"bob", "charlie"})
+```
+
+### Producing an `UpdateMessage`
+
+If a proof holder also needs to update proofs, prefer the APIs that emit update metadata:
+
+```go
+next := acc.Clone()
+msg, err := next.AddBatchWithUpdate([]string{"david", "eve"})
+if err != nil {
+	panic(err)
 }
 ```
 
-Run:
-```bash
-go mod tidy
-go run main.go
-```
+Here:
 
-## Package Structure
+- `next` is the updated accumulator state
+- `msg` records each `add` or `delete` event together with the corresponding old and new digest
 
-```
-github.com/berrychen0w0/bp-accumulator/
-├── accumulator/     # Main accumulator operations
-│   ├── Commit()
-│   ├── MemProve()
-│   ├── NonMemProve()
-│   ├── VerifyMemProof()
-│   └── VerifyNonMemProof()
-├── polynomial/      # Polynomial arithmetic
-│   ├── EvaluatePolynomial()
-│   ├── MultiplyPolynomials()
-│   ├── LagrangeInterpolation()
-│   └── ... (more functions)
-└── kzg/            # KZG commitment scheme
-    └── CommitToPolynomial()
-```
+## Updating Proofs
 
-## API Reference
-
-### Creating an Accumulator
+### Updating a Membership Proof
 
 ```go
-acc := accumulator.NewAccumulator(maxsize int)
-```
-
-### Committing Elements
-
-```go
-elements := []string{"alice", "bob", "charlie"}
-acc.Commit(elements)
-```
-
-**Note**: Elements are hashed internally, so they can be any string.
-
-### Membership Proofs
-
-```go
-// Single element
-proof := acc.MemProve([]string{"alice"})
-isValid := acc.VerifyMemProof(proof)
-
-// Batch (multiple elements)
-proof := acc.MemProve([]string{"alice", "bob"})
-isValid := acc.VerifyMemProof(proof)
-```
-
-**Important**: `MemProve` will panic if the element is not in the accumulator.
-
-### Non-Membership Proofs
-
-```go
-// Single element
-proof := acc.NonMemProve([]string{"david"})
-isValid := acc.VerifyNonMemProof(proof)
-
-// Batch
-proof := acc.NonMemProve([]string{"david", "eve"})
-isValid := acc.VerifyNonMemProof(proof)
-```
-
-**Important**: `NonMemProve` will panic if the element is in the accumulator.
-
-### Using Polynomial Functions
-
-```go
-import (
-    "github.com/berrychen0w0/bp-accumulator/polynomial"
-    "github.com/consensys/gnark-crypto/ecc/bn254/fr"
-)
-
-// Create field elements
-x := new(fr.Element).SetUint64(5)
-poly := []*fr.Element{...}
-
-// Evaluate
-result := polynomial.EvaluatePolynomial(poly, x)
-
-// Multiply
-product := polynomial.MultiplyPolynomials(poly1, poly2)
-
-// Interpolate
-interpolated := polynomial.LagrangeInterpolation(points, values)
-```
-
-## Error Handling
-
-The library uses panics for programming errors (e.g., proving membership for non-members). In production code, you may want to check membership first:
-
-```go
-if acc.Elements["alice"] {
-    proof := acc.MemProve([]string{"alice"})
-    // ... verify proof
-} else {
-    // Handle non-member case
+proof, err := acc.MemProveForMultipleElements([]string{"alice", "charlie"})
+if err != nil {
+	panic(err)
 }
+
+next := acc.Clone()
+msg, err := next.AddBatchWithUpdate([]string{"david", "eve"})
+if err != nil {
+	panic(err)
+}
+
+updated, err := acc.UpdateMembershipProof(proof, msg)
+if err != nil {
+	panic(err)
+}
+ok := next.VerifyMemProof(updated)
 ```
 
-## Performance Considerations
+Important details:
 
-- **Max Size**: Choose an appropriate max size when creating the accumulator. Larger sizes require more computation for setup.
-- **Batch Proofs**: More efficient than individual proofs when proving multiple elements.
-- **Verification**: Verification is relatively fast (constant time per element).
+- The convenience wrappers `UpdateMembershipProofAfterAddition`, `UpdateMembershipProofAfterAdditions`, and the deletion variants are still available.
+- Batch membership proof updates require the locally retained `WitnessPolynomial`.
+- The `...AfterAdditions` and `...AfterDeletions` helpers are implemented as ordered iteration over single-step updates, not as separate closed-form formulas.
 
-## Testing Your Integration
+### Updating a Non-Membership Proof
+
+```go
+proof, err := acc.NonMemProveForMultipleElements([]string{"zoe", "yvonne"})
+if err != nil {
+	panic(err)
+}
+
+next := acc.Clone()
+msg, err := next.DeleteBatchWithUpdate([]string{"alice", "bob"})
+if err != nil {
+	panic(err)
+}
+
+updated, err := acc.UpdateNonMembershipProof(proof, msg)
+if err != nil {
+	panic(err)
+}
+ok := next.VerifyNonMemProof(updated)
+```
+
+Important details:
+
+- Non-membership proof updates require the locally retained `AlphaPolynomial`.
+- The minimal public proof is sufficient for verification, but not sufficient for later updates.
+- The `...AfterAdditions` and `...AfterDeletions` helpers are wrappers around the same `UpdateMessage`-based update path.
+
+## Aggregation
+
+Membership-proof aggregation:
+
+```go
+p1, _ := acc.MemProve("alice")
+p2, _ := acc.MemProve("charlie")
+agg, err := acc.AggregateMembershipProofs([]*accumulator.MemProof{p1, p2})
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyMemProof(agg)
+```
+
+Non-membership-proof aggregation:
+
+```go
+p1, _ := acc.NonMemProve("david")
+p2, _ := acc.NonMemProve("eve")
+agg, err := acc.AggregateNonMembershipProofs([]*accumulator.NonMemProof{p1, p2})
+if err != nil {
+	panic(err)
+}
+ok := acc.VerifyNonMemProof(agg)
+```
+
+## Tests
 
 ```bash
-# Run all tests
 go test ./...
-
-# Run with race detector
-go test ./... -race
-
-# Check coverage
-go test ./... -cover
 ```
 
-## Troubleshooting
+The test suite is organized by feature:
 
-### Module not found error
-
-If you get "module not found" errors:
-
-1. Ensure the module is pushed to GitHub
-2. Run `go mod tidy` in your project
-3. Check that the import path matches the module name in `go.mod`
-
-### Version conflicts
-
-If you have version conflicts:
-
-```bash
-go get github.com/berrychen0w0/bp-accumulator@latest
-go mod tidy
-```
-
-### Local development
-
-For local development without publishing, use replace directives as shown in Method 2 above.
-
-## Support
-
-For issues, questions, or contributions, please visit:
-https://github.com/berrychen0w0/bp-accumulator
+- [accumulator/static_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator/static_test.go)
+- [accumulator/dynamic_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator/dynamic_test.go)
+- [accumulator/batch_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator/batch_test.go)
+- [accumulator/aggregation_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator/aggregation_test.go)
+- [accumulator/integration_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator/integration_test.go)
+- [polynomial/polynomial_test.go](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/polynomial/polynomial_test.go)

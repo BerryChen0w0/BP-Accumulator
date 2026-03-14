@@ -4,19 +4,69 @@ import (
 	fr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 )
 
-// 这里写多项式的运算（乘法除法多点eval等等）【之后可以试着作为pr提交到gnark-crypto？】
-// TODO： 这里现在的实现都是朴素的做法，之后可以考虑更高效的实现（FFT等）
+func zeroElement() *fr.Element {
+	return new(fr.Element).SetZero()
+}
 
-func EvaluatePolynomial(poly []*fr.Element, x *fr.Element) *fr.Element {
+func oneElement() *fr.Element {
+	return new(fr.Element).SetOne()
+}
+
+func copyElement(e *fr.Element) *fr.Element {
+	if e == nil {
+		return zeroElement()
+	}
+	return new(fr.Element).Set(e)
+}
+
+func copyPolynomial(poly []*fr.Element) []*fr.Element {
+	result := make([]*fr.Element, len(poly))
+	for i, coeff := range poly {
+		result[i] = copyElement(coeff)
+	}
+	return result
+}
+
+func Normalize(poly []*fr.Element) []*fr.Element {
 	if len(poly) == 0 {
-		return new(fr.Element)
+		return []*fr.Element{zeroElement()}
 	}
 
-	// 使用 Horner's method: p(x) = a0 + x(a1 + x(a2 + ... + x*an))
-	result := new(fr.Element).Set(poly[len(poly)-1])
-	for i := len(poly) - 2; i >= 0; i-- {
+	result := copyPolynomial(poly)
+	last := len(result) - 1
+	for last >= 0 && result[last].IsZero() {
+		last--
+	}
+	if last < 0 {
+		return []*fr.Element{zeroElement()}
+	}
+	return result[:last+1]
+}
+
+func IsZeroPolynomial(poly []*fr.Element) bool {
+	normalized := Normalize(poly)
+	return len(normalized) == 1 && normalized[0].IsZero()
+}
+
+func degree(poly []*fr.Element) int {
+	return len(Normalize(poly)) - 1
+}
+
+func leadingCoefficient(poly []*fr.Element) *fr.Element {
+	normalized := Normalize(poly)
+	return normalized[len(normalized)-1]
+}
+
+func EvaluatePolynomial(poly []*fr.Element, x *fr.Element) *fr.Element {
+	normalized := Normalize(poly)
+	if IsZeroPolynomial(normalized) {
+		return zeroElement()
+	}
+
+	result := copyElement(normalized[len(normalized)-1])
+	for i := len(normalized) - 2; i >= 0; i-- {
 		result.Mul(result, x)
-		result.Add(result, poly[i])
+		result.Add(result, normalized[i])
 	}
 	return result
 }
@@ -30,190 +80,189 @@ func MultiPointEvaluation(poly []*fr.Element, points []*fr.Element) []*fr.Elemen
 }
 
 func NegatePolynomial(poly []*fr.Element) []*fr.Element {
-	result := make([]*fr.Element, len(poly))
-	for i := range poly {
-		result[i] = new(fr.Element).Neg(poly[i])
+	normalized := Normalize(poly)
+	result := make([]*fr.Element, len(normalized))
+	for i := range normalized {
+		result[i] = new(fr.Element).Neg(normalized[i])
 	}
-	return result
+	return Normalize(result)
+}
+
+// InversePolynomial is only defined for non-zero constant polynomials over fr[X].
+func InversePolynomial(poly []*fr.Element) []*fr.Element {
+	normalized := Normalize(poly)
+	if len(normalized) != 1 || normalized[0].IsZero() {
+		panic("polynomial multiplicative inverse is only defined for non-zero constants")
+	}
+	return []*fr.Element{new(fr.Element).Inverse(normalized[0])}
 }
 
 func AddPolynomials(a, b []*fr.Element) []*fr.Element {
-	maxLen := len(a)
-	if len(b) > maxLen {
-		maxLen = len(b)
+	na := Normalize(a)
+	nb := Normalize(b)
+	maxLen := len(na)
+	if len(nb) > maxLen {
+		maxLen = len(nb)
 	}
 
 	result := make([]*fr.Element, maxLen)
 	for i := 0; i < maxLen; i++ {
-		result[i] = new(fr.Element)
-		if i < len(a) {
-			result[i].Add(result[i], a[i])
+		result[i] = zeroElement()
+		if i < len(na) {
+			result[i].Add(result[i], na[i])
 		}
-		if i < len(b) {
-			result[i].Add(result[i], b[i])
+		if i < len(nb) {
+			result[i].Add(result[i], nb[i])
 		}
 	}
-	return result
+	return Normalize(result)
 }
 
 func SubtractPolynomials(a, b []*fr.Element) []*fr.Element {
-	maxLen := len(a)
-	if len(b) > maxLen {
-		maxLen = len(b)
+	na := Normalize(a)
+	nb := Normalize(b)
+	maxLen := len(na)
+	if len(nb) > maxLen {
+		maxLen = len(nb)
 	}
 
 	result := make([]*fr.Element, maxLen)
 	for i := 0; i < maxLen; i++ {
-		result[i] = new(fr.Element)
-		if i < len(a) {
-			result[i].Add(result[i], a[i])
+		result[i] = zeroElement()
+		if i < len(na) {
+			result[i].Add(result[i], na[i])
 		}
-		if i < len(b) {
-			result[i].Sub(result[i], b[i])
+		if i < len(nb) {
+			result[i].Sub(result[i], nb[i])
 		}
 	}
-	return result
+	return Normalize(result)
 }
 
 func MultiplyByScalar(poly []*fr.Element, scalar *fr.Element) []*fr.Element {
-	result := make([]*fr.Element, len(poly))
-	for i := range poly {
-		result[i] = new(fr.Element).Mul(poly[i], scalar)
+	normalized := Normalize(poly)
+	if scalar.IsZero() || IsZeroPolynomial(normalized) {
+		return []*fr.Element{zeroElement()}
 	}
-	return result
+
+	result := make([]*fr.Element, len(normalized))
+	for i := range normalized {
+		result[i] = new(fr.Element).Mul(normalized[i], scalar)
+	}
+	return Normalize(result)
 }
 
 func MultiplyPolynomials(a, b []*fr.Element) []*fr.Element {
-	if len(a) == 0 || len(b) == 0 {
-		return []*fr.Element{}
+	na := Normalize(a)
+	nb := Normalize(b)
+	if IsZeroPolynomial(na) || IsZeroPolynomial(nb) {
+		return []*fr.Element{zeroElement()}
 	}
 
-	// 结果多项式的次数是 deg(a) + deg(b)
-	result := make([]*fr.Element, len(a)+len(b)-1)
+	result := make([]*fr.Element, len(na)+len(nb)-1)
 	for i := range result {
-		result[i] = new(fr.Element)
+		result[i] = zeroElement()
 	}
 
-	// 朴素乘法: (a0 + a1*x + ...) * (b0 + b1*x + ...)
-	for i := 0; i < len(a); i++ {
-		for j := 0; j < len(b); j++ {
-			temp := new(fr.Element).Mul(a[i], b[j])
+	for i := 0; i < len(na); i++ {
+		for j := 0; j < len(nb); j++ {
+			temp := new(fr.Element).Mul(na[i], nb[j])
 			result[i+j].Add(result[i+j], temp)
 		}
 	}
-	return result
+	return Normalize(result)
 }
 
 func DividePolynomial(dividend, divisor []*fr.Element) (quotient, remainder []*fr.Element) {
-	if len(divisor) == 0 {
+	ndividend := Normalize(dividend)
+	ndivisor := Normalize(divisor)
+	if IsZeroPolynomial(ndivisor) {
 		panic("division by zero polynomial")
 	}
-
-	// 移除 divisor 的前导零
-	divisorDeg := len(divisor) - 1
-	for divisorDeg >= 0 && divisor[divisorDeg].IsZero() {
-		divisorDeg--
+	if IsZeroPolynomial(ndividend) {
+		return []*fr.Element{zeroElement()}, []*fr.Element{zeroElement()}
 	}
-	if divisorDeg < 0 {
-		panic("division by zero polynomial")
+	if degree(ndividend) < degree(ndivisor) {
+		return []*fr.Element{zeroElement()}, ndividend
 	}
 
-	// 复制 dividend 作为 remainder
-	remainder = make([]*fr.Element, len(dividend))
-	for i := range dividend {
-		remainder[i] = new(fr.Element).Set(dividend[i])
-	}
-
-	remainderDeg := len(remainder) - 1
-	for remainderDeg >= 0 && remainder[remainderDeg].IsZero() {
-		remainderDeg--
-	}
-
-	if remainderDeg < divisorDeg {
-		// dividend 的次数小于 divisor，商为 0
-		return []*fr.Element{new(fr.Element)}, remainder[:remainderDeg+1]
-	}
-
-	// 多项式长除法
-	quotient = make([]*fr.Element, remainderDeg-divisorDeg+1)
+	remainder = copyPolynomial(ndividend)
+	quotient = make([]*fr.Element, degree(ndividend)-degree(ndivisor)+1)
 	for i := range quotient {
-		quotient[i] = new(fr.Element)
+		quotient[i] = zeroElement()
 	}
 
-	divisorLeading := divisor[divisorDeg]
-	divisorLeadingInv := new(fr.Element).Inverse(divisorLeading)
+	divisorLeadInv := new(fr.Element).Inverse(leadingCoefficient(ndivisor))
+	for degree(remainder) >= degree(ndivisor) && !IsZeroPolynomial(remainder) {
+		shift := degree(remainder) - degree(ndivisor)
+		coeff := new(fr.Element).Mul(leadingCoefficient(remainder), divisorLeadInv)
+		quotient[shift].Set(coeff)
 
-	for remainderDeg >= divisorDeg {
-		// 计算商的当前项
-		coeff := new(fr.Element).Mul(remainder[remainderDeg], divisorLeadingInv)
-		quotient[remainderDeg-divisorDeg].Set(coeff)
-
-		// 从 remainder 中减去 coeff * divisor * x^(remainderDeg - divisorDeg)
-		for i := 0; i <= divisorDeg; i++ {
-			temp := new(fr.Element).Mul(coeff, divisor[i])
-			remainder[remainderDeg-divisorDeg+i].Sub(remainder[remainderDeg-divisorDeg+i], temp)
+		for i := 0; i < len(ndivisor); i++ {
+			temp := new(fr.Element).Mul(coeff, ndivisor[i])
+			remainder[shift+i].Sub(remainder[shift+i], temp)
 		}
-
-		// 更新 remainder 的次数
-		remainderDeg--
-		for remainderDeg >= 0 && remainder[remainderDeg].IsZero() {
-			remainderDeg--
-		}
+		remainder = Normalize(remainder)
 	}
 
-	if remainderDeg < 0 {
-		remainder = []*fr.Element{new(fr.Element)}
-	} else {
-		remainder = remainder[:remainderDeg+1]
-	}
-
-	return quotient, remainder
+	return Normalize(quotient), Normalize(remainder)
 }
 
 func DivideByLinearFactor(poly []*fr.Element, root *fr.Element) []*fr.Element {
-	if len(poly) == 0 {
-		panic("cannot divide zero polynomial")
+	quotient, remainder := DivideByLinearPolyWithRemainder(poly, root)
+	if !remainder.IsZero() {
+		panic("polynomial is not divisible by the requested linear factor")
 	}
-
-	quotient := make([]*fr.Element, len(poly)-1)
-	for i := range quotient {
-		quotient[i] = new(fr.Element)
-	}
-
-	// 使用合成除法
-	remainder := new(fr.Element).SetZero()
-	for i := len(poly) - 1; i >= 0; i-- {
-		current := new(fr.Element).Add(poly[i], remainder)
-		if i > 0 {
-			quotient[i-1].Set(current)
-			remainder.Mul(current, root)
-		}
-	}
-
 	return quotient
 }
 
 func DivideByLinearPolyWithRemainder(poly []*fr.Element, point *fr.Element) (quotient []*fr.Element, remainder *fr.Element) {
-	if len(poly) == 0 {
+	normalized := Normalize(poly)
+	if IsZeroPolynomial(normalized) {
 		panic("cannot divide zero polynomial")
 	}
 
-	quotient = make([]*fr.Element, len(poly)-1)
-	for i := range quotient {
-		quotient[i] = new(fr.Element)
-	}
-
-	// 标准综合除法示例 (Q(x) = P(x) / (x - a))
-	remainder = new(fr.Element).SetZero()
-	for i := len(poly) - 1; i >= 1; i-- {
-		// quotient[i-1] = poly[i] + remainder
-		quotient[i-1].Add(poly[i], remainder)
-		// 下一轮的位移量 = quotient[i-1] * point
-		remainder.Mul(quotient[i-1], point)
-	}
-	remainder.Add(remainder, poly[0]) // 最后的余数
-
+	divisor := []*fr.Element{new(fr.Element).Neg(point), oneElement()}
+	quotient, remainderPoly := DividePolynomial(normalized, divisor)
+	remainder = copyElement(remainderPoly[0])
 	return quotient, remainder
+}
+
+func Differentiate(poly []*fr.Element) []*fr.Element {
+	normalized := Normalize(poly)
+	if len(normalized) <= 1 {
+		return []*fr.Element{zeroElement()}
+	}
+
+	result := make([]*fr.Element, len(normalized)-1)
+	for i := 1; i < len(normalized); i++ {
+		multiplier := new(fr.Element).SetUint64(uint64(i))
+		result[i-1] = new(fr.Element).Mul(normalized[i], multiplier)
+	}
+	return Normalize(result)
+}
+
+func ExtendedGCD(a, b []*fr.Element) (gcd, s, t []*fr.Element) {
+	r0 := Normalize(a)
+	r1 := Normalize(b)
+	s0 := []*fr.Element{oneElement()}
+	s1 := []*fr.Element{zeroElement()}
+	t0 := []*fr.Element{zeroElement()}
+	t1 := []*fr.Element{oneElement()}
+
+	for !IsZeroPolynomial(r1) {
+		q, r := DividePolynomial(r0, r1)
+		r0, r1 = r1, r
+		s0, s1 = s1, SubtractPolynomials(s0, MultiplyPolynomials(q, s1))
+		t0, t1 = t1, SubtractPolynomials(t0, MultiplyPolynomials(q, t1))
+	}
+
+	if IsZeroPolynomial(r0) {
+		return []*fr.Element{zeroElement()}, []*fr.Element{zeroElement()}, []*fr.Element{zeroElement()}
+	}
+
+	leadInv := new(fr.Element).Inverse(leadingCoefficient(r0))
+	return MultiplyByScalar(r0, leadInv), MultiplyByScalar(s0, leadInv), MultiplyByScalar(t0, leadInv)
 }
 
 func LagrangeInterpolation(pointsX, pointsY []*fr.Element) []*fr.Element {
@@ -221,72 +270,48 @@ func LagrangeInterpolation(pointsX, pointsY []*fr.Element) []*fr.Element {
 		panic("pointsX and pointsY must have the same length")
 	}
 	if len(pointsX) == 0 {
-		return []*fr.Element{}
+		return []*fr.Element{zeroElement()}
 	}
 
 	n := len(pointsX)
 	result := make([]*fr.Element, n)
 	for i := range result {
-		result[i] = new(fr.Element)
+		result[i] = zeroElement()
 	}
 
-	// L(x) = Σ yi * Li(x)
-	// Li(x) = Π (x - xj) / (xi - xj) for j != i
 	for i := 0; i < n; i++ {
-		// 构建 Li(x) = Π (x - xj) for j != i
-		one := new(fr.Element).SetOne()
-		numerator := []*fr.Element{one}
-		denominator := new(fr.Element).SetOne()
+		numerator := []*fr.Element{oneElement()}
+		denominator := oneElement()
 
 		for j := 0; j < n; j++ {
 			if i == j {
 				continue
 			}
 
-			// numerator *= (x - xj)
 			negXj := new(fr.Element).Neg(pointsX[j])
-			binomialOne := new(fr.Element).SetOne()
-			binomial := []*fr.Element{negXj, binomialOne}
-			numerator = MultiplyPolynomials(numerator, binomial)
+			numerator = MultiplyPolynomials(numerator, []*fr.Element{negXj, oneElement()})
 
-			// denominator *= (xi - xj)
 			diff := new(fr.Element).Sub(pointsX[i], pointsX[j])
 			denominator.Mul(denominator, diff)
 		}
 
-		// Li(x) = numerator / denominator
 		denominatorInv := new(fr.Element).Inverse(denominator)
-		for k := range numerator {
-			numerator[k].Mul(numerator[k], denominatorInv)
-		}
-
-		// result += yi * Li(x)
-		for k := range numerator {
-			temp := new(fr.Element).Mul(pointsY[i], numerator[k])
-			result[k].Add(result[k], temp)
-		}
+		scaledBasis := MultiplyByScalar(numerator, new(fr.Element).Mul(pointsY[i], denominatorInv))
+		result = AddPolynomials(result, scaledBasis)
 	}
 
-	return result
+	return Normalize(result)
 }
 
 func ComputePolynomialFromRoots(roots []*fr.Element) []*fr.Element {
 	if len(roots) == 0 {
-		one := new(fr.Element).SetOne()
-		return []*fr.Element{one}
+		return []*fr.Element{oneElement()}
 	}
 
-	// 构建多项式 (x - r1)(x - r2)...(x - rn)
-	resultOne := new(fr.Element).SetOne()
-	result := []*fr.Element{resultOne}
-
+	result := []*fr.Element{oneElement()}
 	for _, root := range roots {
-		// result *= (x - root)
 		negRoot := new(fr.Element).Neg(root)
-		binomialOne := new(fr.Element).SetOne()
-		binomial := []*fr.Element{negRoot, binomialOne}
-		result = MultiplyPolynomials(result, binomial)
+		result = MultiplyPolynomials(result, []*fr.Element{negRoot, oneElement()})
 	}
-
-	return result
+	return Normalize(result)
 }

@@ -2,7 +2,6 @@ package accumulator
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/berrychen0w0/bp-accumulator/kzg"
 	"github.com/berrychen0w0/bp-accumulator/polynomial"
@@ -10,124 +9,140 @@ import (
 	fr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 )
 
-// 静态累加器的操作
-// TODO: 注意，我这里实现的是把每个元素作为多项式的根来构造累加器，所以是prod (s - x_i) 的形式而不是(s + x_i)
-
-func (acc *Accumulator) Commit(elements []string) {
-	elements_fr := make([]*fr.Element, len(elements))
-	for i, e := range elements {
-		elements_fr[i] = StringToFrElement(e)
-		acc.Elements[e] = true
+func (acc *Accumulator) ensureCapacity(size int) {
+	if size > acc.Params.MaxSize {
+		panic(fmt.Sprintf("accumulator capacity exceeded: %d > %d", size, acc.Params.MaxSize))
 	}
-	acc.Polynomial = polynomial.ComputePolynomialFromRoots(elements_fr)
+}
+
+func (acc *Accumulator) rebuildDigestAndPolynomial() {
+	elements := make([]*fr.Element, 0, len(acc.Elements))
+	for element := range acc.Elements {
+		elements = append(elements, StringToFrElement(element))
+	}
+	acc.ensureCapacity(len(elements))
+	acc.Polynomial = accumulatorPolynomial(elements)
 	acc.Digest = kzg.CommitToPolynomial(acc.Polynomial, acc.Params.G1Powers)
 }
 
-// Note: This function is only for testing purposes to allow committing with a known tau
-func (acc *Accumulator) CommitWithTau(elements []string, tau *fr.Element) {
-	elements_fr := make([]*fr.Element, len(elements))
-	for i, e := range elements {
-		elements_fr[i] = StringToFrElement(e)
-		acc.Elements[e] = true
+func (acc *Accumulator) Commit(elements []string) {
+	normalized, fieldElements, _ := normalizeSetInput(elements)
+	acc.ensureCapacity(len(normalized))
+	acc.Init()
+	for _, element := range normalized {
+		acc.Elements[element] = true
 	}
-	acc.Polynomial = polynomial.ComputePolynomialFromRoots(elements_fr)
+	acc.Polynomial = accumulatorPolynomial(fieldElements)
+	acc.Digest = kzg.CommitToPolynomial(acc.Polynomial, acc.Params.G1Powers)
+}
+
+// Note: This function is only for testing purposes to allow committing with a known tau.
+func (acc *Accumulator) CommitWithTau(elements []string, tau *fr.Element) {
+	normalized, fieldElements, _ := normalizeSetInput(elements)
+	acc.ensureCapacity(len(normalized))
+	acc.Init()
+	for _, element := range normalized {
+		acc.Elements[element] = true
+	}
+	acc.Polynomial = accumulatorPolynomial(fieldElements)
 	acc.Digest = kzg.CommitToPolynomialWithTau(acc.Polynomial, tau, acc.Params.G1Gen)
 }
 
-func (acc *Accumulator) MemProve(elements_str []string) (*MemProof, error) {
-	elements := make([]*fr.Element, len(elements_str))
-	witnesses := make([]*curve.G1Affine, len(elements_str))
-	for i, x := range elements_str {
-		if !acc.Elements[x] {
-			return nil, fmt.Errorf("element %s not in accumulator", x)
-		}
-		elem := StringToFrElement(x)
-		// 计算 witness 多项式
-		witnessPoly := polynomial.DivideByLinearFactor(acc.Polynomial, elem)
-		// 计算 witness commitment
-		witnessCommitment := kzg.CommitToPolynomial(witnessPoly, acc.Params.G1Powers)
-		elements[i] = elem
-		witnesses[i] = witnessCommitment
+func (acc *Accumulator) MemProve(element string) (*MemProof, error) {
+	return acc.MemProveForMultipleElements([]string{element})
+}
+
+func (acc *Accumulator) MemProveForMultipleElements(elements []string) (*MemProof, error) {
+	if err := requireDistinctQuery(elements); err != nil {
+		return nil, err
 	}
+	fieldElements := make([]*fr.Element, len(elements))
+	for i, element := range elements {
+		if !acc.Elements[element] {
+			return nil, fmt.Errorf("element %s not in accumulator", element)
+		}
+		fieldElements[i] = StringToFrElement(element)
+	}
+
+	subsetPoly := accumulatorPolynomial(fieldElements)
+	quotientPoly, remainder := polynomial.DividePolynomial(acc.Polynomial, subsetPoly)
+	if !polynomial.IsZeroPolynomial(remainder) {
+		return nil, fmt.Errorf("one or more elements not in accumulator")
+	}
+
 	return &MemProof{
-		Elements:  elements,
-		Witnesses: witnesses,
+		Elements:          fieldElements,
+		WitnessPolynomial: quotientPoly,
+		Witness:           kzg.CommitToPolynomial(quotientPoly, acc.Params.G1Powers),
 	}, nil
 }
 
-func (acc *Accumulator) NonMemProve(elements_str []string) (*NonMemProof, error) {
-	elements := make([]*fr.Element, len(elements_str))
-	alphas := make([]*fr.Element, len(elements_str))
-	g1betas := make([]*curve.G1Affine, len(elements_str))
-	for i, x := range elements_str {
-		if acc.Elements[x] {
-			return nil, fmt.Errorf("element %s is in accumulator", x)
-		}
-		elem := StringToFrElement(x)
-		// P(X) = Q(X)(X - y) + r, where r = P(y) ≠ 0 for non-members
-		quotientPoly, remainder := polynomial.DivideByLinearPolyWithRemainder(acc.Polynomial, elem)
-		// Compute alpha = r^{-1} and betaCommitment = g1^{-Q(s)/r} (Bezout coefficients)
-		alpha := new(fr.Element).Inverse(remainder)
-		betaCommitment := kzg.CommitToPolynomial(polynomial.MultiplyByScalar(quotientPoly, new(fr.Element).Neg(alpha)), acc.Params.G1Powers)
+func (acc *Accumulator) NonMemProve(element string) (*NonMemProof, error) {
+	return acc.NonMemProveForMultipleElements([]string{element})
+}
 
-		elements[i] = elem
-		alphas[i] = alpha
-		g1betas[i] = betaCommitment
+func (acc *Accumulator) NonMemProveForMultipleElements(elements []string) (*NonMemProof, error) {
+	if err := requireDistinctQuery(elements); err != nil {
+		return nil, err
 	}
+	fieldElements := make([]*fr.Element, len(elements))
+	for i, element := range elements {
+		if acc.Elements[element] {
+			return nil, fmt.Errorf("element %s is in accumulator", element)
+		}
+		fieldElements[i] = StringToFrElement(element)
+	}
+
+	subsetPoly := accumulatorPolynomial(fieldElements)
+	gcd, alphaPoly, betaPoly := polynomial.ExtendedGCD(acc.Polynomial, subsetPoly)
+	if len(gcd) != 1 || !gcd[0].Equal(frOne()) {
+		return nil, fmt.Errorf("query set is not disjoint from accumulator")
+	}
+
 	return &NonMemProof{
-		Elements: elements,
-		Alphas:   alphas,
-		G1Betas:  g1betas,
+		Elements:        fieldElements,
+		AlphaPolynomial: alphaPoly,
+		G2Alpha:         kzg.CommitToPolynomialOnG2(alphaPoly, acc.Params.G2Powers),
+		G1Beta:          kzg.CommitToPolynomial(betaPoly, acc.Params.G1Powers),
 	}, nil
 }
 
 func (acc *Accumulator) VerifyMemProof(proof *MemProof) bool {
-	if len(proof.Elements) != len(proof.Witnesses) {
+	if proof == nil || proof.Witness == nil || len(proof.Elements) == 0 {
 		return false
 	}
-	var result bool
-	var err error
-	for i := range proof.Elements {
-		result, err = curve.PairingCheck([]curve.G1Affine{
-			*proof.Witnesses[i],
-			*new(curve.G1Affine).Neg(acc.Digest),
-		}, []curve.G2Affine{
-			*new(curve.G2Affine).Sub(
-				acc.Params.G2Powers[1],
-				new(curve.G2Affine).ScalarMultiplication(acc.Params.G2Gen, proof.Elements[i].BigInt(new(big.Int))),
-			),
-			*acc.Params.G2Gen,
-		})
 
-		if err != nil || !result {
-			return false
-		}
-	}
-	return true
+	subsetPoly := accumulatorPolynomial(proof.Elements)
+	result, err := curve.PairingCheck(
+		[]curve.G1Affine{
+			*proof.Witness,
+			*new(curve.G1Affine).Neg(acc.Digest),
+		},
+		[]curve.G2Affine{
+			*kzg.CommitToPolynomialOnG2(subsetPoly, acc.Params.G2Powers),
+			*acc.Params.G2Gen,
+		},
+	)
+	return err == nil && result
 }
 
 func (acc *Accumulator) VerifyNonMemProof(proof *NonMemProof) bool {
-	if len(proof.Elements) != len(proof.Alphas) || len(proof.Elements) != len(proof.G1Betas) {
+	if proof == nil || proof.G2Alpha == nil || proof.G1Beta == nil || len(proof.Elements) == 0 {
 		return false
 	}
-	for i := range proof.Elements {
-		// Verify: e(Acc^alpha, g2) · e(betaCommitment, g2^{s-y}) · e(g1^{-1}, g2) = 1
-		result, err := curve.PairingCheck([]curve.G1Affine{
-			*new(curve.G1Affine).ScalarMultiplication(acc.Digest, proof.Alphas[i].BigInt(new(big.Int))), // Acc^alpha
-			*proof.G1Betas[i],                          // g1^{-Q(s)/r} (betaCommitment)
-			*new(curve.G1Affine).Neg(acc.Params.G1Gen), // g1^{-1}
-		}, []curve.G2Affine{
-			*acc.Params.G2Gen, // g2
-			*new(curve.G2Affine).Sub( // g2^{s-y}
-				acc.Params.G2Powers[1],
-				new(curve.G2Affine).ScalarMultiplication(acc.Params.G2Gen, proof.Elements[i].BigInt(new(big.Int))),
-			),
-			*acc.Params.G2Gen, // g2
-		})
 
-		if err != nil || !result {
-			return false
-		}
-	}
-	return true
+	subsetPoly := accumulatorPolynomial(proof.Elements)
+	result, err := curve.PairingCheck(
+		[]curve.G1Affine{
+			*acc.Digest,
+			*proof.G1Beta,
+			*new(curve.G1Affine).Neg(acc.Params.G1Gen),
+		},
+		[]curve.G2Affine{
+			*proof.G2Alpha,
+			*kzg.CommitToPolynomialOnG2(subsetPoly, acc.Params.G2Powers),
+			*acc.Params.G2Gen,
+		},
+	)
+	return err == nil && result
 }

@@ -1,116 +1,109 @@
 # BP-Accumulator
 
-A Go implementation of Bilinear Pairing (BP) based cryptographic accumulator using KZG commitments on the BN254 curve.
+`BP-Accumulator` is a Go implementation of a bilinear-pairing accumulator built on BN254 and KZG-style commitments. The repository is intended to be a reasonably complete, testable implementation of the algebraic core of bilinear accumulators, including static proofs, dynamic updates, batching, and aggregation.
+
+The implementation uses the characteristic-polynomial convention
+
+$$
+f_X(T)=\prod_{x\in X}(T+x),
+$$
+
+and keeps the notation consistent across the code and the algorithm document.
 
 ## Features
 
-- ✅ **Static Accumulator**: Commit to a set of elements and generate membership/non-membership proofs
-- ✅ **Polynomial Operations**: Efficient polynomial arithmetic for accumulator mathematics
-- ✅ **KZG Commitments**: Polynomial commitment scheme for accumulator digests
-- ✅ **Batch Proofs**: Support for proving multiple elements simultaneously
+- Static accumulator setup and digest computation
+- Single-element and batch membership proofs
+- Single-element and batch non-membership proofs
+- Membership and non-membership proof aggregation
+- Dynamic `add` / `delete` operations
+- `UpdateMessage`-driven proof updates
+- Unit tests and end-to-end integration tests
 
-## Installation
+## Repository Layout
 
-```bash
-go get github.com/berrychen0w0/bp-accumulator
-```
+- [accumulator](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/accumulator): accumulator logic, dynamic updates, batching, aggregation, and tests
+- [polynomial](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/polynomial): polynomial arithmetic over `bn254/fr`
+- [kzg](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/kzg): KZG helper routines
+- [BP_ACCUMULATOR_ALGORITHMS.md](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/BP_ACCUMULATOR_ALGORITHMS.md): complete algorithm and formula reference
+- [USAGE.md](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/USAGE.md): practical API usage guide
+- [TODO.md](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/TODO.md): open follow-up work
 
 ## Quick Start
+
+```bash
+go test ./...
+```
 
 ```go
 package main
 
 import (
-    "fmt"
-    "github.com/berrychen0w0/bp-accumulator/accumulator"
+	"fmt"
+
+	"github.com/berrychen0w0/bp-accumulator/accumulator"
 )
 
 func main() {
-    // Create accumulator
-    acc := accumulator.NewAccumulator(100)
-    
-    // Commit elements
-    acc.Commit([]string{"alice", "bob", "charlie"})
-    
-    // Generate and verify membership proof
-    proof := acc.MemProve([]string{"alice"})
-    if acc.VerifyMemProof(proof) {
-        fmt.Println("✓ Membership proof verified")
-    }
-    
-    // Generate and verify non-membership proof
-    nonMemProof := acc.NonMemProve([]string{"david"})
-    if acc.VerifyNonMemProof(nonMemProof) {
-        fmt.Println("✓ Non-membership proof verified")
-    }
+	acc := accumulator.NewAccumulator(64)
+	acc.Commit([]string{"alice", "bob", "charlie"})
+
+	memProof, err := acc.MemProveForMultipleElements([]string{"alice", "charlie"})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("membership valid:", acc.VerifyMemProof(memProof))
+
+	nonMemProof, err := acc.NonMemProveForMultipleElements([]string{"david", "eve"})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("non-membership valid:", acc.VerifyNonMemProof(nonMemProof))
+
+	next := acc.Clone()
+	msg, err := next.AddBatchWithUpdate([]string{"frank", "grace"})
+	if err != nil {
+		panic(err)
+	}
+
+	updatedMem, err := acc.UpdateMembershipProof(memProof, msg)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("updated membership valid:", next.VerifyMemProof(updatedMem))
 }
 ```
 
-## API Overview
+## Update Model
 
-### Accumulator Package
+Proof updates are driven by `UpdateMessage` rather than by access to the trusted-setup secret `s`.
 
-```go
-// Create accumulator
-acc := accumulator.NewAccumulator(maxsize int) 
+Relevant APIs:
 
-// Commit elements
-acc.Commit(elements []string)
+- `AddWithUpdate` / `DeleteWithUpdate`
+- `AddBatchWithUpdate` / `DeleteBatchWithUpdate`
+- `UpdateMembershipProof`
+- `UpdateNonMembershipProof`
 
-// Membership proofs
-memProof := acc.MemProve(elements []string)
-isValid := acc.VerifyMemProof(proof *MemProof)
+An `UpdateMessage` records each update event together with the corresponding pre-update and post-update digests. This lets a proof holder update local proof state without re-reading the entire accumulated set.
 
-// Non-membership proofs
-nonMemProof := acc.NonMemProve(elements []string)
-isValid := acc.VerifyNonMemProof(proof *NonMemProof)
-```
+## References
 
-### Polynomial Package
+GitHub Markdown does not natively render BibTeX entries from `references/bib.tex` as citations. For that reason, this repository uses:
 
-```go
-import "github.com/berrychen0w0/bp-accumulator/polynomial"
+- hand-written reference lists in the Markdown documents
+- a BibTeX source file in [references/bib.tex](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/references/bib.tex)
 
-// Evaluate, multiply, divide polynomials
-result := polynomial.EvaluatePolynomial(poly, x)
-product := polynomial.MultiplyPolynomials(a, b)
-quotient := polynomial.DividePolynomial(dividend, divisor)
+Primary references:
 
-// Interpolation
-poly := polynomial.LagrangeInterpolation(points, values)
-poly := polynomial.ComputePolynomialFromRoots(roots)
-```
+1. Lan Nguyen, *Accumulators from Bilinear Pairings and Applications*, CT-RSA 2005.
+2. Ivan Damgard and Nikos Triandopoulos, *Supporting Non-membership Proofs with Bilinear-map Accumulators*, 2008.
+3. Shravan Srinivasan, Ioanna Karantaidou, Foteini Baldimtsi, and Charalampos Papamanthou, *Batching, Aggregation, and Zero-Knowledge Proofs in Bilinear Accumulators*, CCS 2022.
 
-## Testing
+The corresponding PDFs and BibTeX entries are available under [references](/Users/berry/Documents/GitHub/BerryChen0w0/BP-Accumulator/references).
 
-```bash
-# Run all tests with coverage
-go test ./... -cover
+## Not Yet Implemented
 
-# Output:
-# accumulator: 85.5% coverage
-# polynomial:  93.0% coverage
-```
-
-## Technical Details
-
-- **Curve**: BN254 (Barreto-Naehrig)
-- **Accumulator Form**: P(X) = ∏(X - xᵢ)
-- **Membership Proof**: P(X) = (X - x)·w(X)
-- **Non-Membership Proof**: P(X) = Q(X)(X - y) + r, where r ≠ 0
-
-## Project Status
-
-- [x] KZG commitment implementation
-- [x] Static accumulator with batch proofs
-- [x] Membership and non-membership proofs
-- [ ] Dynamic version (add/delete elements)
-- [ ] Proof aggregation
-
-## Reference
-
-Based on CCS22 paper concepts
-
-## Dependencies
-
-- [gnark-crypto v0.19.2](https://github.com/consensys/gnark-crypto)
+- The full zero-knowledge protocols from Section 7 of Srinivasan et al. 2022, including Fiat-Shamir compilation
+- PoE-related optimizations
+- Faster polynomial algorithms such as FFT-based multiplication and fast multipoint evaluation
